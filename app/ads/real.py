@@ -123,15 +123,17 @@ class RealBackend:
                 try:
                     kids = self._search(
                         client, cid,
-                        "SELECT customer_client.id, customer_client.descriptive_name, customer_client.manager "
-                        "FROM customer_client WHERE customer_client.level = 1 AND customer_client.status = 'ENABLED'")
+                        "SELECT customer_client.id, customer_client.descriptive_name, customer_client.manager, "
+                        "customer_client.level FROM customer_client WHERE customer_client.status = 'ENABLED'")
                 except AdsReauthError:
                     raise
                 except AdsError as e:
                     log.info("could not expand MCC %s: %s", cid, e)
                     continue
-                for r in kids:
+                for r in kids:      # ALL levels (sub-MCCs' accounts too); level 0 is the MCC itself
                     k = r.customer_client
+                    if k.level == 0:
+                        continue
                     out[str(k.id)] = {"id": str(k.id), "name": k.descriptive_name or str(k.id),
                                       "is_manager": bool(k.manager), "login_customer_id": cid, "parent": cid}
         return sorted(out.values(), key=lambda a: (a["is_manager"] is False, a["name"].lower()))
