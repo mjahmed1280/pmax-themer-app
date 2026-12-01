@@ -348,3 +348,13 @@ def test_web_client_json_wins_over_client_in_credentials_json():
     s = Settings(_env_file=None, google_oauth_client_json=web, google_ads_credentials_json=creds)
     assert (s.google_ads_client_id, s.google_ads_client_secret) == ("WEB-ID", "WEB-SEC")
     assert s.google_ads_developer_token == "dev"
+
+
+def test_permission_denied_gets_a_clear_message():
+    from types import SimpleNamespace as NS
+    from app.ads.real import PERM_MSG, RealBackend, _is_permission_denied
+    err = NS(error_code=NS(authorization_error=NS(name="USER_PERMISSION_DENIED")), message="The user does not have permission")
+    ex = NS(failure=NS(errors=[err]))
+    assert _is_permission_denied(ex) and RealBackend._summarize(ex) == PERM_MSG
+    other = NS(failure=NS(errors=[NS(error_code=NS(authorization_error=NS(name="UNSPECIFIED")), message="boom")]))
+    assert not _is_permission_denied(other) and "boom" in RealBackend._summarize(other)

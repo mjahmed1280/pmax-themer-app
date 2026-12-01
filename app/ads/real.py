@@ -23,6 +23,9 @@ except Exception:  # pragma: no cover
     class RefreshError(Exception):
         pass
 
+PERM_MSG = ("Your Google account does not have write access to this Google Ads account. "
+            "Reading works, but creating or validating asset groups needs the Standard or Admin role on this account "
+            "(or on a manager account above it). Ask a Google Ads admin to upgrade your access from Read only.")
 REAUTH_MSG = "Your Google Ads access expired or was revoked. Please reconnect your Google account."
 SEARCH_THEME_POLICY_VIOLATION = 3   # AssetGroupSignalErrorEnum value used by the notebook
 
@@ -49,6 +52,14 @@ def _date(value: str) -> str:
         return date.fromisoformat(value).isoformat()
     except Exception:
         raise AdsError("Invalid date (expected YYYY-MM-DD)")
+
+
+def _is_permission_denied(ex) -> bool:
+    try:
+        return any(getattr(getattr(e.error_code, "authorization_error", None), "name", "") == "USER_PERMISSION_DENIED"
+                   for e in ex.failure.errors)
+    except Exception:
+        return False
 
 
 class RealBackend:
@@ -88,6 +99,8 @@ class RealBackend:
 
     @staticmethod
     def _summarize(ex) -> str:
+        if _is_permission_denied(ex):
+            return PERM_MSG
         msgs = [e.message for e in ex.failure.errors][:3]
         return "Google Ads API error: " + "; ".join(msgs) if msgs else "Google Ads API error"
 
@@ -311,6 +324,8 @@ class RealBackend:
                     banned.append({"theme": e.trigger.string_value, "policy": policy})
                 else:
                     other.append(e.message)
+            if not banned and _is_permission_denied(ex):
+                raise AdsError(PERM_MSG) from None
             if banned and not other:
                 return ChunkResult(ok=False, banned=banned)
             raise AdsError("Google Ads API error: " + "; ".join(other[:3] or ["unknown"])) from None
