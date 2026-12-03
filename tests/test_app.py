@@ -358,3 +358,10 @@ def test_permission_denied_gets_a_clear_message():
     assert _is_permission_denied(ex) and RealBackend._summarize(ex) == PERM_MSG
     other = NS(failure=NS(errors=[NS(error_code=NS(authorization_error=NS(name="UNSPECIFIED")), message="boom")]))
     assert not _is_permission_denied(other) and "boom" in RealBackend._summarize(other)
+
+
+def test_login_customer_prefers_direct_access():
+    from app.ads.real import login_for
+    direct = {"1862082608", "9698220327"}
+    assert login_for("9698220327", "1862082608", direct) == "9698220327"   # own (Standard) role, not the MCC's read-only
+    assert login_for("4469253915", "1862082608", direct) == "1862082608"   # no direct access: via the MCC

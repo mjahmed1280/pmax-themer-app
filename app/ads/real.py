@@ -54,6 +54,16 @@ def _date(value: str) -> str:
         raise AdsError("Invalid date (expected YYYY-MM-DD)")
 
 
+def login_for(account_id: str, mcc_id: str, directly_accessible: set[str]) -> str:
+    """Which customer to send as login-customer-id for this account.
+
+    Google Ads applies the user's role on the login customer. If the user has DIRECT access to the
+    account, log in as the account itself so their direct role (e.g. Standard) is used, instead of
+    their possibly weaker role on the MCC above it (e.g. Read only).
+    """
+    return account_id if account_id in directly_accessible else mcc_id
+
+
 def _is_permission_denied(ex) -> bool:
     try:
         return any(getattr(getattr(e.error_code, "authorization_error", None), "name", "") == "USER_PERMISSION_DENIED"
@@ -116,6 +126,7 @@ class RealBackend:
         except RefreshError:
             raise AdsReauthError(REAUTH_MSG) from None
         accessible = [n.split("/")[-1] for n in names]
+        direct = set(accessible)
         out: dict[str, dict] = {}
         for cid in accessible:
             try:
@@ -148,7 +159,8 @@ class RealBackend:
                     if k.level == 0:
                         continue
                     out[str(k.id)] = {"id": str(k.id), "name": k.descriptive_name or str(k.id),
-                                      "is_manager": bool(k.manager), "login_customer_id": cid, "parent": cid}
+                                      "is_manager": bool(k.manager),
+                                      "login_customer_id": login_for(str(k.id), cid, direct), "parent": cid}
         return sorted(out.values(), key=lambda a: (a["is_manager"] is False, a["name"].lower()))
 
     # --------------------------------------------------------------- reads
