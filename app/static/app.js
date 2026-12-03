@@ -259,7 +259,8 @@
     if (t.dataset.filter) { S.filters[t.dataset.filter] = t.value; applyFilters(); return; }
     if (t.dataset.bind) {
       setPath(t.dataset.bind, t.type === 'checkbox' ? t.checked : (t.type === 'number' ? t.value : t.value));
-      if (t.dataset.bind !== 'q.from' && t.dataset.bind !== 'q.to' && t.dataset.bind !== 'q.min') invalidate();
+      // Typing the confirmation must NOT reset the review (invalidate() clears S.review and S.confirm).
+      if (!['q.from', 'q.to', 'q.min', 'confirm'].includes(t.dataset.bind)) invalidate();
       if (t.dataset.bind === 'confirm') { const b = $('#run-btn'); if (b) b.disabled = +S.confirm !== S.review.plan.chunks.length; }
       renderSummary();
     }

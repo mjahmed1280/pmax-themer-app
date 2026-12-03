@@ -7,7 +7,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
@@ -46,6 +46,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(AdsError)
     async def ads_error(_req: Request, exc: AdsError):
         return JSONResponse({"detail": str(exc)}, status_code=400)
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon():
+        return Response(status_code=204)      # no icon; avoids a 404 in browser consoles
 
     app.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
     app.include_router(pages.router)

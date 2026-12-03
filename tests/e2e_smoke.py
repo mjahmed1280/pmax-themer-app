@@ -47,8 +47,19 @@ with sync_playwright() as p:
     page.click("text=Run policy check")
     page.wait_for_selector("text=No policy problems found")
     page.click("#stage >> text=Continue →")
-    page.wait_for_selector("text=Writes are disabled")
-    page.screenshot(path=str(OUT / "7-run.png"))
+    page.wait_for_selector("#stage h2:has-text('6 · Run')")
+    if page.locator("input[data-bind=confirm]").count():       # server started with ALLOW_MUTATE=true
+        n = int(page.locator("#stage label b").inner_text())
+        assert page.is_disabled("#run-btn"), "Create must be disabled until the count is typed"
+        page.type("input[data-bind=confirm]", str(n))          # real keystrokes -> 'input' events
+        assert not page.is_disabled("#run-btn"), "Create must enable once the right count is typed"
+        page.screenshot(path=str(OUT / "7-run.png"))
+        page.click("#run-btn")
+        page.wait_for_selector("text=All asset groups were created")
+        page.screenshot(path=str(OUT / "7b-created.png"), full_page=True)
+    else:
+        page.wait_for_selector("text=Writes are disabled")
+        page.screenshot(path=str(OUT / "7-run.png"))
 
     page.goto("http://localhost:8080/admin")
     page.wait_for_selector("#emails li")
