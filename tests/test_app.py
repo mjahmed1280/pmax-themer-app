@@ -450,3 +450,12 @@ def test_ai_mock_provider_refused_in_prod(tmp_path):
     with pytest.raises(RuntimeError):
         make(tmp_path, env="prod", auth_mode="basic", ai_enabled=True, ai_provider="mock",
              app_users_json='{"a@b.com":"averylongpassword"}', admin_emails="a@b.com")
+
+
+def test_test_only_project_error_is_explained():
+    from types import SimpleNamespace as NS
+    from app.ads.real import RealBackend, TEST_ONLY_MSG
+    err = NS(message="The Google Cloud project is only approved for use with test accounts. To access non-test accounts, apply for Explorer, Basic or Standard access.",
+             error_code=NS())
+    msg = RealBackend._summarize(NS(failure=NS(errors=[err])))
+    assert msg.startswith(TEST_ONLY_MSG) and "API Center" in msg

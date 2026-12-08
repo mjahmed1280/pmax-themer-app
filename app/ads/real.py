@@ -26,6 +26,9 @@ except Exception:  # pragma: no cover
 PERM_MSG = ("Your Google account does not have write access to this Google Ads account. "
             "Reading works, but creating or validating asset groups needs the Standard or Admin role on this account "
             "(or on a manager account above it). Ask a Google Ads admin to upgrade your access from Read only.")
+TEST_ONLY_MSG = ("Google Ads API access for this Google Cloud project is limited to test accounts, so no real account "
+                 "can be read. Apply for Explorer, Basic or Standard API access for this project "
+                 "(Google Ads manager account > Tools > API Center), then try again. Details: ")
 REAUTH_MSG = "Your Google Ads access expired or was revoked. Please reconnect your Google account."
 SEARCH_THEME_POLICY_VIOLATION = 3   # AssetGroupSignalErrorEnum value used by the notebook
 
@@ -109,6 +112,10 @@ class RealBackend:
 
     @staticmethod
     def _summarize(ex) -> str:
+        texts = [e.message for e in ex.failure.errors]
+        hit = next((t for t in texts if "only approved for use with test accounts" in t), None)
+        if hit:
+            return TEST_ONLY_MSG + hit
         if _is_permission_denied(ex):
             return PERM_MSG
         msgs = [e.message for e in ex.failure.errors][:3]
