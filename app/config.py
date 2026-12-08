@@ -64,8 +64,8 @@ class Settings(BaseSettings):
     # (runtime service account needs roles/aiplatform.user); mock = offline demo clustering.
     ai_enabled: bool = False
     ai_provider: str = "vertex"
-    ai_model: str = "gemini-2.5-flash"
-    ai_location: str = "us-central1"
+    ai_model: str = "gemini-3.8-flash"
+    ai_location: str = "global"
     ai_project: str = ""               # blank = the project the service runs in
 
     data_dir: str = str(BASE_DIR / "data")

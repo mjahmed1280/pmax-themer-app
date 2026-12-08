@@ -99,6 +99,6 @@ Runs on Vertex AI inside the deployment's own project (no API key, keywords stay
 ```bash
 gcloud services enable aiplatform.googleapis.com
 gcloud projects add-iam-policy-binding $PROJECT --member=serviceAccount:$SA --role=roles/aiplatform.user
-# then add to the deploy:  --update-env-vars AI_ENABLED=true,AI_LOCATION=us-central1,AI_MODEL=gemini-2.5-flash
+# then add to the deploy:  --update-env-vars AI_ENABLED=true,AI_LOCATION=global,AI_MODEL=gemini-3.8-flash
 ```
 If the model is not available in the project/region the UI shows an HTTP 404 message: change `AI_MODEL`/`AI_LOCATION`.
