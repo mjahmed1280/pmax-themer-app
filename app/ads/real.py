@@ -128,6 +128,7 @@ class RealBackend:
         accessible = [n.split("/")[-1] for n in names]
         direct = set(accessible)
         out: dict[str, dict] = {}
+        errors: list[str] = []
         for cid in accessible:
             try:
                 client = self._client(cid)
@@ -135,7 +136,8 @@ class RealBackend:
             except AdsReauthError:
                 raise
             except AdsError as e:
-                log.info("skip accessible customer %s: %s", cid, e)
+                log.warning("skip accessible customer %s: %s", cid, e)
+                errors.append(str(e))
                 continue
             if not rows:
                 continue
@@ -152,7 +154,7 @@ class RealBackend:
                 except AdsReauthError:
                     raise
                 except AdsError as e:
-                    log.info("could not expand MCC %s: %s", cid, e)
+                    log.warning("could not expand MCC %s: %s", cid, e)
                     continue
                 for r in kids:      # ALL levels (sub-MCCs' accounts too); level 0 is the MCC itself
                     k = r.customer_client
@@ -161,6 +163,9 @@ class RealBackend:
                     out[str(k.id)] = {"id": str(k.id), "name": k.descriptive_name or str(k.id),
                                       "is_manager": bool(k.manager),
                                       "login_customer_id": login_for(str(k.id), cid, direct), "parent": cid}
+        if not out and errors:      # every account failed: show why instead of "no access"
+            raise AdsError(f"Google Ads rejected the request for all {len(errors)} accessible account(s). "
+                           f"First error: {errors[0]}")
         return sorted(out.values(), key=lambda a: (a["is_manager"] is False, a["name"].lower()))
 
     # --------------------------------------------------------------- reads
