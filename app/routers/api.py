@@ -8,7 +8,8 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.ads.base import AdsBackend
-from app.ads.themer import MAX_BUCKET, build_plan, process_chunks
+from app.ai.grouping import group_keywords
+from app.ads.themer import MAX_BUCKET, build_plan, build_plan_from_groups, process_chunks
 from app.auth.base import User
 from app.deps import admin_user, api_user, container, user_ads
 
@@ -29,10 +30,21 @@ class KeywordQuery(AccountRef):
     min_clicks: int = Field(default=1, ge=0, le=1_000_000)
 
 
+class KeywordGroup(BaseModel):
+    label: str = Field(max_length=100)
+    keywords: list[str] = Field(max_length=5000)
+
+
+class GroupRequest(BaseModel):
+    keywords: list[str] = Field(max_length=5000)
+    bucket_size: int = Field(default=MAX_BUCKET, ge=1, le=MAX_BUCKET)
+
+
 class PlanRequest(AccountRef):
     campaign_id: str = Field(pattern=r"^\d+$")          # target PMax campaign
     asset_group_id: str = Field(pattern=r"^\d+$")       # source/clone asset group
-    keywords: list[str] = Field(max_length=5000)
+    keywords: list[str] = Field(default=[], max_length=5000)
+    groups: list[KeywordGroup] | None = Field(default=None, max_length=500)   # smart grouping result
     bucket_size: int = Field(default=MAX_BUCKET, ge=1, le=MAX_BUCKET)
     name_prefix: str = Field(default="PMax Themer", max_length=100)
     copy_audiences: bool = True
@@ -57,7 +69,8 @@ def me(request: Request, user: User = Depends(api_user)):
         creds = {"mode": "user-oauth", "connected": True,
                  "detail": f"Using {user.email}'s own Google Ads access"}
     return {"user": user.to_dict(), "org": s.org_name, "env": s.env, "ads_backend": s.ads_backend,
-            "allow_mutate": s.allow_mutate, "credentials": creds, "max_bucket": MAX_BUCKET}
+            "allow_mutate": s.allow_mutate, "credentials": creds, "max_bucket": MAX_BUCKET,
+            "ai_enabled": s.ai_enabled}
 
 
 @router.get("/accounts")
@@ -100,15 +113,32 @@ def _source_summary(src: dict) -> dict:
 
 def _prepare(req: PlanRequest, request: Request, ads: AdsBackend):
     c = container(request)
-    if not req.keywords:
+    if req.groups:
+        if not c.settings.ai_enabled:
+            raise HTTPException(400, "Smart grouping is not enabled on this deployment")
+        plan = build_plan_from_groups([(g.label, g.keywords) for g in req.groups], req.bucket_size, req.name_prefix)
+    elif not req.keywords:
         raise HTTPException(400, "No keywords selected")
-    plan = build_plan(req.keywords, req.bucket_size, req.name_prefix)
+    else:
+        plan = build_plan(req.keywords, req.bucket_size, req.name_prefix)
     if not plan.chunks:
         raise HTTPException(400, "No usable keywords after cleaning")
     source = ads.describe_asset_group(req.customer_id, req.login_customer_id, req.asset_group_id)
     target = {"customer_id": req.customer_id, "login_customer_id": req.login_customer_id,
               "campaign_id": req.campaign_id}
     return c, plan, source, target
+
+
+@router.post("/ai/group")
+def ai_group(req: GroupRequest, request: Request, user: User = Depends(api_user)):
+    """Smart grouping: cluster the selected keywords into labelled themes (nothing is written)."""
+    c = container(request)
+    if not c.settings.ai_enabled or c.grouper is None:
+        raise HTTPException(400, "Smart grouping is not enabled on this deployment")
+    res = group_keywords(c.grouper, req.keywords, req.bucket_size)
+    c.audit.write(user.email, "ai_group", keywords=res["stats"]["keywords"], clusters=res["stats"]["clusters"],
+                  model=c.settings.ai_model if c.settings.ai_provider == "vertex" else "mock")
+    return res
 
 
 @router.post("/plan")
@@ -124,7 +154,7 @@ def validate(req: PlanRequest, request: Request, user: User = Depends(api_user),
     c, plan, source, target = _prepare(req, request, ads)
     results = process_chunks(ads, target, source, plan, req.copy_audiences, validate_only=True)
     c.audit.write(user.email, "validate", customer_id=req.customer_id, campaign_id=req.campaign_id,
-                  asset_group_id=req.asset_group_id, groups=len(plan.chunks),
+                  asset_group_id=req.asset_group_id, groups=len(plan.chunks), ai_grouped=bool(req.groups),
                   banned=sum(len(r["banned"]) for r in results))
     return {"plan": plan.to_dict(), "source": _source_summary(source), "results": results}
 
@@ -139,7 +169,7 @@ def run(req: RunRequest, request: Request, user: User = Depends(api_user),
     if req.confirm_groups != len(plan.chunks):
         raise HTTPException(400, f"Confirmation mismatch: this run creates {len(plan.chunks)} asset groups")
     c.audit.write(user.email, "run_start", customer_id=req.customer_id, campaign_id=req.campaign_id,
-                  asset_group_id=req.asset_group_id, groups=len(plan.chunks), themes=plan.stats["unique"])
+                  asset_group_id=req.asset_group_id, groups=len(plan.chunks), themes=plan.stats["unique"], ai_grouped=bool(req.groups))
     results = process_chunks(ads, target, source, plan, req.copy_audiences, validate_only=False)
     c.audit.write(user.email, "run_done", customer_id=req.customer_id, campaign_id=req.campaign_id,
                   created=[r["resource_name"] for r in results if r["status"] == "created"],

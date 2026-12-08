@@ -60,6 +60,14 @@ class Settings(BaseSettings):
     # {"developer_token":"..","client_id":"..","client_secret":"..","refresh_token":"..","login_customer_id":"optional"}
     google_ads_credentials_json: str = ""
 
+    # Smart grouping (AI). Off by default. vertex = Gemini on Vertex AI in this GCP project
+    # (runtime service account needs roles/aiplatform.user); mock = offline demo clustering.
+    ai_enabled: bool = False
+    ai_provider: str = "vertex"
+    ai_model: str = "gemini-2.5-flash"
+    ai_location: str = "us-central1"
+    ai_project: str = ""               # blank = the project the service runs in
+
     data_dir: str = str(BASE_DIR / "data")
 
     @model_validator(mode="after")
@@ -88,7 +96,7 @@ class Settings(BaseSettings):
                 raise ValueError("GOOGLE_ADS_CREDENTIALS_JSON is not valid JSON") from None
         return self
 
-    @field_validator("env", "auth_mode", "ads_backend", "ads_access")
+    @field_validator("env", "auth_mode", "ads_backend", "ads_access", "ai_provider")
     @classmethod
     def _lower(cls, v: str) -> str:
         return v.strip().lower()
@@ -138,6 +146,11 @@ class Settings(BaseSettings):
             raise RuntimeError(f"Unknown ADS_BACKEND {self.ads_backend!r}")
         if self.ads_access not in ("shared", "user"):
             raise RuntimeError(f"Unknown ADS_ACCESS {self.ads_access!r} (use shared or user)")
+        if self.ai_enabled:
+            if self.ai_provider not in ("vertex", "mock"):
+                raise RuntimeError(f"Unknown AI_PROVIDER {self.ai_provider!r} (use vertex or mock)")
+            if self.ai_provider == "mock" and (on_cloud_run or self.env != "local"):
+                raise RuntimeError("AI_PROVIDER=mock is for local runs only; use vertex on Cloud Run")
         if self.ads_access == "user":
             need = [n for n, v in (("SECRET_KEY", self.secret_key), ("GOOGLE_ADS_CLIENT_ID", self.google_ads_client_id),
                                    ("GOOGLE_ADS_CLIENT_SECRET", self.google_ads_client_secret)) if not v]

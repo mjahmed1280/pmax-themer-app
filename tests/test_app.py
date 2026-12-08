@@ -365,3 +365,88 @@ def test_login_customer_prefers_direct_access():
     direct = {"1862082608", "9698220327"}
     assert login_for("9698220327", "1862082608", direct) == "9698220327"   # own (Standard) role, not the MCC's read-only
     assert login_for("4469253915", "1862082608", direct) == "1862082608"   # no direct access: via the MCC
+
+
+# ------------------------------------------------------------ smart grouping (AI)
+from app.ads.themer import build_plan_from_groups, clean_label  # noqa: E402
+from app.ai.grouping import MockGrouper, group_keywords  # noqa: E402
+
+
+class FakeGrouper:
+    def __init__(self, answer):
+        self.answer = answer
+
+    def cluster(self, keywords):
+        return self.answer
+
+
+def test_plan_from_groups_names_and_split():
+    plan = build_plan_from_groups([("Home Loan (Eligibility)", [f"home loan {i}" for i in range(30)]),
+                                   ("Car Loan", ["car loan", "Car  Loan", "auto loan"])], 25, "pmax-themer")
+    assert [c.name for c in plan.chunks] == ["Home Loan Eligibility (pmax-themer 1/3)",
+                                             "Home Loan Eligibility (pmax-themer 2/3)",
+                                             "Car Loan (pmax-themer 3/3)"]
+    assert [len(c.themes) for c in plan.chunks] == [15, 15, 2]      # equal split, dupes removed
+    assert plan.stats["duplicates_removed"] == 1 and all(len(c.name) <= 128 for c in plan.chunks)
+
+
+def test_group_keywords_validates_model_output():
+    kws = [f"loan {i}" for i in range(12)] + ["x"]
+    # model repeats an id, invents ids, skips id 12; small cluster gets pooled
+    ans = [{"label": "Loans (A)", "ids": list(range(10)) + [3, 99, -1]}, {"label": "Tiny", "ids": [10]}]
+    res = group_keywords(FakeGrouper(ans), kws, 25)
+    labels = {g["label"]: g["keywords"] for g in res["groups"]}
+    assert labels["Loans A"] == [f"loan {i}" for i in range(10)]
+    assert sorted(labels["Other themes"]) == ["loan 11", "loan 10", "x"] or set(labels["Other themes"]) == {"loan 10", "loan 11", "x"}
+    assert sum(len(g["keywords"]) for g in res["groups"]) == 13       # nothing lost or invented
+
+
+def test_mock_grouper_clusters_by_topic():
+    kws = [f"home loan {x}" for x in "abcdefg"] + [f"car insurance {x}" for x in "abcdefg"]
+    res = group_keywords(MockGrouper(), kws, 25)
+    assert len(res["groups"]) >= 2 and sum(len(g["keywords"]) for g in res["groups"]) == 14
+
+
+def test_clean_label():
+    assert clean_label("  [Home]\n(Loan)  ") == "Home Loan" and clean_label("()") == "Theme"
+
+
+def test_ai_endpoints_disabled_by_default(client):
+    tok = login(client)
+    assert client.get("/api/me").json()["ai_enabled"] is False
+    assert client.post("/api/ai/group", headers=h(tok), json={"keywords": ["a"]}).status_code == 400
+
+
+def test_ai_group_then_validate_and_create_with_groups(tmp_path):
+    c = TestClient(make(tmp_path, allow_mutate=True, ai_enabled=True, ai_provider="mock"))
+    tok = login(c)
+    assert c.get("/api/me").json()["ai_enabled"] is True
+    cust, pm, _ = flow_payload(c)
+    kws = [f"home loan {x}" for x in "abcdefgh"] + [f"car insurance {x}" for x in "abcdefgh"]
+    g = c.post("/api/ai/group", headers=h(tok), json={"keywords": kws}).json()
+    base = {"customer_id": cust["id"], "login_customer_id": cust["login_customer_id"],
+            "campaign_id": pm["campaign_id"], "asset_group_id": pm["asset_group_id"],
+            "groups": g["groups"], "name_prefix": "pmax-themer"}
+    v = c.post("/api/validate", headers=h(tok), json=base).json()
+    n = len(v["results"])
+    assert n == len(g["groups"]) and v["plan"]["stats"]["mode"] == "ai"
+    assert all(r["name"].endswith(f"(pmax-themer {i + 1}/{n})") for i, r in enumerate(v["results"]))
+    assert c.post("/api/run", headers=h(tok), json={**base, "confirm_groups": n}).status_code == 200
+    created = c.app.state.c.backend.created
+    assert len(created) == n and all(x["status"] == "PAUSED" for x in created)
+    assert any(a.get("ai_grouped") for a in c.get("/api/admin/audit").json()["rows"] if a["action"] == "run_done" or a["action"] == "run_start")
+
+
+def test_groups_rejected_when_ai_disabled(client):
+    tok = login(client)
+    cust, pm, _ = flow_payload(client)
+    r = client.post("/api/plan", headers=h(tok), json={
+        "customer_id": cust["id"], "campaign_id": pm["campaign_id"], "asset_group_id": pm["asset_group_id"],
+        "groups": [{"label": "x", "keywords": ["a"]}]})
+    assert r.status_code == 400
+
+
+def test_ai_mock_provider_refused_in_prod(tmp_path):
+    with pytest.raises(RuntimeError):
+        make(tmp_path, env="prod", auth_mode="basic", ai_enabled=True, ai_provider="mock",
+             app_users_json='{"a@b.com":"averylongpassword"}', admin_emails="a@b.com")

@@ -91,3 +91,14 @@ Needs an OAuth *Web* client with redirect URI `https://<service-url>/oauth/callb
 (scopes openid/email/profile/adwords; Internal, or External + test users), and env `ADS_ACCESS=user`,
 `OAUTH_REDIRECT_URI`, `GOOGLE_OAUTH_CLIENT_JSON` (the downloaded client JSON as a secret) plus the developer token.
 Each user's refresh token lives encrypted in their session cookie.
+
+## Smart grouping (AI) - optional
+Clusters the selected keywords by topic; one asset group per theme, named `<Theme> (<prefix> i/N)`.
+Runs on Vertex AI inside the deployment's own project (no API key, keywords stay in your cloud).
+
+```bash
+gcloud services enable aiplatform.googleapis.com
+gcloud projects add-iam-policy-binding $PROJECT --member=serviceAccount:$SA --role=roles/aiplatform.user
+# then add to the deploy:  --update-env-vars AI_ENABLED=true,AI_LOCATION=us-central1,AI_MODEL=gemini-2.5-flash
+```
+If the model is not available in the project/region the UI shows an HTTP 404 message: change `AI_MODEL`/`AI_LOCATION`.

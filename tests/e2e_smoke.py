@@ -39,9 +39,18 @@ with sync_playwright() as p:
     page.screenshot(path=str(OUT / "4-source.png"))
     page.click("#stage >> text=Next →")
     page.screenshot(path=str(OUT / "5-strategy.png"))
+    ai = page.locator("input[value=ai]").count() > 0           # server started with AI_ENABLED=true
+    if ai:
+        page.click("input[value=ai]")
+        assert page.is_disabled("#stage >> text=Review →"), "Review must wait for the AI grouping"
+        page.click("text=Group keywords with AI")
+        page.wait_for_selector("input[data-ai-label]")
+        page.screenshot(path=str(OUT / "5b-ai-groups.png"), full_page=True)
     page.click("#stage >> text=Review →")
     page.click("text=Run policy check")
     page.wait_for_selector("text=asset groups to create")
+    if ai:
+        assert page.locator("td:has-text('(PMax Themer 1/')").count() > 0, "AI names use '<label> (PMax Themer i/N)'"
     page.screenshot(path=str(OUT / "6-review.png"), full_page=True)
     page.click("text=Remove them from my selection")
     page.click("text=Run policy check")

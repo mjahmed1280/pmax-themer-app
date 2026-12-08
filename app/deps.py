@@ -30,6 +30,7 @@ class Container:
     oauth: GoogleOAuth | None = None
     backends: UserBackends | None = None
     crypto: TokenCrypto | None = None
+    grouper: object | None = None
 
 
 def build_container(s: Settings) -> Container:
@@ -46,6 +47,9 @@ def build_container(s: Settings) -> Container:
         backend = RealBackend(creds.config)
         creds_status = creds.status()
     c = Container(s, auth, access, backend, AuditLog(data / "audit.jsonl"), creds_status)
+    if s.ai_enabled:
+        from app.ai.grouping import build_grouper
+        c.grouper = build_grouper(s)
     if s.ads_access == "user":
         c.oauth = GoogleOAuth(s.google_ads_client_id, s.google_ads_client_secret)
         c.crypto = TokenCrypto(s.secret_key)

@@ -14,7 +14,8 @@
     structure: null, campSel: new Set(), agSel: new Set(),
     q: { from: iso(ago), to: iso(today), min: 1 },
     kwRows: null, kwSel: new Set(), manualSeq: 0,
-    strat: { bucket: 25, prefix: 'PMax Themer', copyAud: true },
+    strat: { bucket: 25, prefix: 'PMax Themer', copyAud: true, mode: 'buckets' },
+    ai: null,
     filters: { acct: '', pmax: '', kw: '' },
     review: null, run: null, confirm: '',
   };
@@ -23,7 +24,13 @@
   const norm = (t) => t.replace(/\s+/g, ' ').trim();
   const selectedKeywords = () => (S.kwRows || []).filter((r) => S.kwSel.has(r.id)).map((r) => r.keyword);
   const uniqueCount = () => new Set(selectedKeywords().map((k) => norm(k).toLowerCase()).filter(Boolean)).size;
-  const groupsEst = () => Math.ceil(uniqueCount() / Math.max(1, Math.min(25, +S.strat.bucket || 25)));
+  const bucketN = () => Math.max(1, Math.min(25, +S.strat.bucket || 25));
+  const kwKey = () => selectedKeywords().map((k) => norm(k).toLowerCase()).sort().join('\n');
+  // Smart-grouping result is only valid for the exact keyword selection it was made from.
+  const aiOn = () => !!(S.strat.mode === 'ai' && S.ai && S.ai.key === kwKey());
+  const groupsEst = () => aiOn()
+    ? S.ai.groups.reduce((n, g) => n + Math.ceil(g.keywords.length / bucketN()), 0)
+    : Math.ceil(uniqueCount() / bucketN());
   const adGroupIds = () => {
     const ids = new Set(S.agSel);
     for (const c of S.structure || []) if (S.campSel.has(c.campaign_id)) c.ad_groups.forEach((a) => ids.add(a.ad_group_id));
@@ -32,7 +39,7 @@
   const payload = () => ({
     customer_id: S.account.id, login_customer_id: S.account.login_customer_id,
     campaign_id: S.target.campaign_id, asset_group_id: S.target.asset_group_id,
-    keywords: selectedKeywords(), bucket_size: Math.max(1, Math.min(25, +S.strat.bucket || 25)),
+    keywords: aiOn() ? [] : selectedKeywords(), groups: aiOn() ? S.ai.groups : undefined, bucket_size: bucketN(),
     name_prefix: S.strat.prefix || 'PMax Themer', copy_audiences: !!S.strat.copyAud,
   });
   const invalidate = () => { S.review = null; S.run = null; S.confirm = ''; };
@@ -42,6 +49,7 @@
     if (n >= 1 && !S.account) return false;
     if (n >= 2 && !S.target) return false;
     if (n >= 3 && !(S.kwSel.size > 0)) return false;
+    if (n >= 4 && S.strat.mode === 'ai' && !aiOn()) return false;
     if (n >= 5 && !(S.review && S.review.results.some((r) => r.status === 'validated'))) return false;
     return true;
   }
@@ -173,16 +181,26 @@
 
   // ---- step 3: strategy
   function step3() {
+    const ai = S.me.ai_enabled;
+    const aiPanel = S.strat.mode !== 'ai' ? '' : `<div class="card-sub">
+      <p class="muted small">AI reads the selected keywords and groups them by topic; each group becomes one asset group. It only assigns your keywords to groups, it never changes them. You can rename groups below.</p>
+      <button class="btn primary" data-act="ai-group">${aiOn() ? 'Regroup with AI' : 'Group keywords with AI'}</button>
+      ${aiOn() ? `<p class="muted small">${S.ai.stats.keywords} keywords → ${S.ai.groups.length} themes${S.ai.stats.pooled ? ` (${S.ai.stats.pooled} keywords from very small themes pooled into “Other themes”)` : ''}</p>
+        <div class="table-wrap"><table><thead><tr><th>Theme (asset group label)</th><th class="num">Keywords</th><th>Examples</th></tr></thead><tbody>
+        ${S.ai.groups.map((g, i) => `<tr><td><input maxlength="60" data-ai-label="${i}" value="${esc(g.label)}"></td><td class="num">${g.keywords.length}</td>
+          <td class="small">${esc(g.keywords.slice(0, 4).join(', '))}</td></tr>`).join('')}</tbody></table></div>` : ''}</div>`;
     return `<div class="card"><h2>4 · Strategy</h2>
-      <label class="inline"><input type="radio" checked disabled> <span><b>Equal buckets</b> · split all selected keywords into new asset groups of up to N search themes each</span></label>
+      <label class="inline"><input type="radio" name="mode" value="buckets" data-act="set-mode" ${S.strat.mode !== 'ai' ? 'checked' : ''}> <span><b>Equal buckets</b> · split all selected keywords into new asset groups of up to N search themes each</span></label>
+      ${ai ? `<label class="inline"><input type="radio" name="mode" value="ai" data-act="set-mode" ${S.strat.mode === 'ai' ? 'checked' : ''}> <span><b>Smart grouping (AI)</b> · group keywords by topic, one asset group per theme</span></label>` : ''}
+      ${aiPanel}
       <p class="muted small">Preserving your Search ad-group structure is not available yet.</p>
       <div class="fields">
         <label>Themes per asset group (max 25)<input type="number" min="1" max="25" data-bind="strat.bucket" value="${esc(S.strat.bucket)}"></label>
         <label>Asset group name prefix<input maxlength="100" data-bind="strat.prefix" value="${esc(S.strat.prefix)}"></label>
       </div>
       <label class="inline"><input type="checkbox" data-bind="strat.copyAud" ${S.strat.copyAud ? 'checked' : ''}> Reuse the source asset group's customer-level audience signals</label>
-      <div class="alert alert-info">New asset groups are always created <b>paused</b>. Names look like “${esc(S.strat.prefix || 'PMax Themer')} 1/${groupsEst() || 'N'}”.</div>
-      ${nav(2, 4, 'Review →')}</div>`;
+      <div class="alert alert-info">New asset groups are always created <b>paused</b>. Names look like “${S.strat.mode === 'ai' ? `${esc(aiOn() ? S.ai.groups[0].label : 'Home Loan Eligibility')} (${esc(S.strat.prefix || 'PMax Themer')} 1/${groupsEst() || 'N'})` : `${esc(S.strat.prefix || 'PMax Themer')} 1/${groupsEst() || 'N'}`}”.</div>
+      ${nav(2, 4, 'Review →', S.strat.mode === 'ai' && !aiOn())}</div>`;
   }
 
   // ---- step 4: review
@@ -257,6 +275,7 @@
   document.addEventListener('input', (ev) => {
     const t = ev.target;
     if (t.dataset.filter) { S.filters[t.dataset.filter] = t.value; applyFilters(); return; }
+    if (t.dataset.aiLabel !== undefined) { S.ai.groups[+t.dataset.aiLabel].label = t.value; invalidate(); return; }
     if (t.dataset.bind) {
       setPath(t.dataset.bind, t.type === 'checkbox' ? t.checked : (t.type === 'number' ? t.value : t.value));
       // Typing the confirmation must NOT reset the review (invalidate() clears S.review and S.confirm).
@@ -267,6 +286,7 @@
   });
   document.addEventListener('change', (ev) => {
     const t = ev.target;
+    if (t.type === 'radio' && t.dataset.act === 'set-mode') { S.strat.mode = t.value; invalidate(); render(); return; }
     if (t.type === 'checkbox' && t.dataset.act === 'toggle-camp') {
       const c = S.structure.find((x) => x.campaign_id === t.dataset.id);
       if (t.checked) S.campSel.add(c.campaign_id); else S.campSel.delete(c.campaign_id);
@@ -328,12 +348,23 @@
       for (const l of lines) { const id = S.manualSeq++; S.kwRows.push({ id, keyword: l, campaign_name: 'manual', ad_group_name: 'entry', clicks: null, conversions: null, cost: null }); S.kwSel.add(id); }
       invalidate(); return render();
     }
+    if (act === 'ai-group') return guarded('Grouping keywords with AI…', async () => {
+      const key = kwKey();
+      const r = await api('/api/ai/group', { method: 'POST', body: { keywords: selectedKeywords(), bucket_size: bucketN() } });
+      S.ai = { key, groups: r.groups, stats: r.stats }; invalidate();
+    });
     if (act === 'validate') return guarded('Checking every theme against Google Ads policy…', async () => {
       S.review = await api('/api/validate', { method: 'POST', body: payload() });
     });
     if (act === 'drop-banned') {
       const bad = new Set(S.review.results.flatMap((x) => x.banned.map((b) => norm(b.theme).toLowerCase())));
+      const wasAi = aiOn();
       (S.kwRows || []).forEach((r) => { if (bad.has(norm(r.keyword).toLowerCase())) S.kwSel.delete(r.id); });
+      if (wasAi) {            // keep the AI grouping valid for the reduced selection
+        S.ai.groups = S.ai.groups.map((g) => ({ ...g, keywords: g.keywords.filter((k) => !bad.has(norm(k).toLowerCase())) }))
+          .filter((g) => g.keywords.length);
+        S.ai.key = kwKey();
+      }
       invalidate(); return go(4);
     }
     if (act === 'run') return guarded('Creating asset groups…', async () => {

@@ -25,11 +25,19 @@ def clean_keyword(k: str) -> str:
     return re.sub(r"\s+", " ", (k or "").strip())
 
 
+def clean_label(label: str, fallback: str = "Theme", max_len: int = 60) -> str:
+    """Safe asset-group label: single line, no brackets (the name format adds its own)."""
+    s = re.sub(r"[()\[\]\x00-\x1f]", " ", label or "")
+    s = re.sub(r"\s+", " ", s).strip()[:max_len].strip()
+    return s or fallback
+
+
 @dataclass
 class Chunk:
     index: int
     name: str
     themes: list[str]
+    label: str = ""
 
 
 @dataclass
@@ -40,7 +48,8 @@ class Plan:
 
     def to_dict(self) -> dict:
         return {
-            "chunks": [{"index": c.index, "name": c.name, "themes": c.themes} for c in self.chunks],
+            "chunks": [{"index": c.index, "name": c.name, "themes": c.themes, "label": c.label}
+                       for c in self.chunks],
             "stats": self.stats,
             "skipped": self.skipped,
         }
@@ -83,6 +92,54 @@ def build_plan(keywords: list[str], bucket_size: int = MAX_BUCKET, name_prefix: 
             "asset_groups": n,
             "sizes": [len(c.themes) for c in chunks],
         },
+        skipped=skipped,
+    )
+
+
+def build_plan_from_groups(groups: list[tuple[str, list[str]]], bucket_size: int = MAX_BUCKET,
+                           name_prefix: str = "PMax Themer") -> Plan:
+    """Plan from pre-clustered keywords [(label, keywords)]. One asset group per cluster; a cluster
+    bigger than bucket_size is split into equal parts. Names: "<label> (<prefix> i/N)"."""
+    bucket_size = max(1, min(int(bucket_size or MAX_BUCKET), MAX_BUCKET))
+    prefix = clean_keyword(name_prefix) or "PMax Themer"
+    seen: set[str] = set()
+    skipped: list[dict] = []
+    dups = total = 0
+    pieces: list[tuple[str, list[str]]] = []
+    for label, kws in groups:
+        items: list[str] = []
+        for raw in kws:
+            total += 1
+            k = clean_keyword(raw)
+            if not k:
+                continue
+            key = k.lower()
+            if key in seen:
+                dups += 1
+                continue
+            seen.add(key)
+            if len(k) > MAX_THEME_LEN:
+                skipped.append({"theme": k, "reason": f"longer than {MAX_THEME_LEN} characters"})
+                continue
+            items.append(k)
+        if not items:
+            continue
+        parts = (len(items) + bucket_size - 1) // bucket_size
+        size = (len(items) + parts - 1) // parts
+        lab = clean_label(label)
+        for p in range(parts):
+            pieces.append((lab, items[p * size:(p + 1) * size]))
+    n = len(pieces)
+    chunks = []
+    for i, (lab, themes) in enumerate(pieces):
+        suffix = f" ({prefix} {i + 1}/{n})"
+        name = (lab[:max(1, MAX_NAME_LEN - len(suffix))].rstrip() + suffix)[:MAX_NAME_LEN]
+        chunks.append(Chunk(i, name, themes, lab))
+    return Plan(
+        chunks=chunks,
+        stats={"input": total, "duplicates_removed": dups, "too_long": len(skipped),
+               "unique": sum(len(c.themes) for c in chunks), "bucket_size": bucket_size,
+               "asset_groups": n, "sizes": [len(c.themes) for c in chunks], "mode": "ai"},
         skipped=skipped,
     )
 
