@@ -220,6 +220,7 @@
         <p><b>${esc(r.source.name)}</b> · ${r.source.asset_total} assets · ${r.source.audiences} reusable audience(s)<br>
         <span class="muted small">URL: ${esc(r.source.final_url || 'none')}</span></p>
         <div class="chips">${Object.entries(r.source.asset_counts).map(([k, v]) => `<span class="chip">${esc(k)} × ${v}</span>`).join('')}</div>
+        ${Object.keys(r.source.trimmed || {}).length ? `<div class="alert alert-warn"><b>Source has more assets than Google allows in one asset group.</b> The copies keep the maximum: ${Object.entries(r.source.trimmed).map(([k, v]) => esc(k) + ' ' + v[0] + ' → ' + v[1]).join(', ')}. Clean up the source asset group if you want to choose which ones are kept.</div>` : ''}
         ${r.plan.skipped.length ? `<div class="alert alert-warn">${r.plan.skipped.length} theme(s) skipped: ${r.plan.skipped.map((s) => esc(s.theme.slice(0, 40)) + '… (' + esc(s.reason) + ')').join('; ')}</div>` : ''}
         ${banned.length ? `<div class="alert alert-warn"><b>${banned.length} theme(s) rejected by policy</b> and will be left out:
           <div class="chips">${banned.map((b) => `<span class="chip bad" title="${esc(b.policy)}">${esc(b.theme)}</span>`).join('')}</div>
@@ -382,7 +383,7 @@
   // ---------------------------------------------------------------- boot
   (async () => {
     render();
-    try { S.me = await api('/api/me'); } catch (e) { S.error = e.message; return render(); }
+    try { S.me = await api('/api/me'); if (S.me.ai_enabled) S.strat.mode = 'ai'; } catch (e) { S.error = e.message; return render(); }
     go(0);
   })();
 })();

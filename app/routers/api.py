@@ -107,6 +107,7 @@ def _source_summary(src: dict) -> dict:
         "final_url": (src.get("final_urls") or [None])[0],
         "asset_counts": dict(sorted(Counter(a["field_type"] for a in src["assets"]).items())),
         "asset_total": len(src["assets"]),
+        "trimmed": src.get("trimmed", {}),
         "audiences": len(src.get("audiences", [])),
     }
 

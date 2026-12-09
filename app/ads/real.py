@@ -30,6 +30,29 @@ TEST_ONLY_MSG = ("Google Ads API access for this Google Cloud project is limited
                  "can be read. Apply for Explorer, Basic or Standard API access for this project "
                  "(Google Ads manager account > Tools > API Center), then try again. Details: ")
 REAUTH_MSG = "Your Google Ads access expired or was revoked. Please reconnect your Google account."
+# Max assets per field type in ONE asset group (Google Ads PMax limits). Cloning a source that exceeds
+# them (older groups can) makes the whole create fail with "limit on the number of allowed resources".
+ASSET_LIMITS = {
+    "HEADLINE": 15, "LONG_HEADLINE": 5, "DESCRIPTION": 5, "BUSINESS_NAME": 1, "CALL_TO_ACTION_SELECTION": 1,
+    "LOGO": 5, "LANDSCAPE_LOGO": 5, "MARKETING_IMAGE": 20, "SQUARE_MARKETING_IMAGE": 20,
+    "PORTRAIT_MARKETING_IMAGE": 20, "YOUTUBE_VIDEO": 5,
+}
+
+
+def cap_assets(assets: list[dict]) -> tuple[list[dict], dict]:
+    """Keep at most ASSET_LIMITS per field type (stable order). -> (assets, {field: [had, kept]})."""
+    kept, seen, trimmed = [], {}, {}
+    for a in sorted(assets, key=lambda x: (x["field_type"], x["resource_name"])):
+        ft = a["field_type"]
+        seen[ft] = seen.get(ft, 0) + 1
+        if seen[ft] <= ASSET_LIMITS.get(ft, 10**6):
+            kept.append(a)
+    for ft, n in seen.items():
+        if n > ASSET_LIMITS.get(ft, 10**6):
+            trimmed[ft] = [n, ASSET_LIMITS[ft]]
+    return kept, trimmed
+
+
 SEARCH_THEME_POLICY_VIOLATION = 3   # AssetGroupSignalErrorEnum value used by the notebook
 
 _ALLOWED_CFG_KEYS = {
@@ -274,7 +297,9 @@ class RealBackend:
             if ft in ("UNSPECIFIED", "UNKNOWN"):
                 continue
             assets.append({"field_type": ft, "resource_name": r.asset.resource_name})
+        assets, trimmed = cap_assets(assets)
         return {
+            "trimmed": trimmed,
             "name": ag.name,
             "final_urls": list(ag.final_urls),
             "final_mobile_urls": list(ag.final_mobile_urls),

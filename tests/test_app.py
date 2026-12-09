@@ -477,3 +477,17 @@ def test_error_detail_includes_code_and_operation():
     e = NS(message="limit exceeded", error_code=code, location=NS(field_path_elements=el))
     assert _err_detail(e) == "limit exceeded [resource_count_limit_exceeded_error=ACCOUNT_LIMIT @ mutate_operations[3].asset_group_operation]"
     assert _err_detail(NS(message="plain")) == "plain"          # missing attributes never break the message
+
+
+def test_cap_assets_keeps_google_limits():
+    from app.ads.real import cap_assets
+    src = ([{"field_type": "HEADLINE", "resource_name": f"h{i:02d}"} for i in range(18)]
+           + [{"field_type": "LONG_HEADLINE", "resource_name": f"l{i}"} for i in range(8)]
+           + [{"field_type": "DESCRIPTION", "resource_name": f"d{i}"} for i in range(5)])
+    kept, trimmed = cap_assets(src)
+    counts = {}
+    for a in kept:
+        counts[a["field_type"]] = counts.get(a["field_type"], 0) + 1
+    assert counts == {"HEADLINE": 15, "LONG_HEADLINE": 5, "DESCRIPTION": 5}
+    assert trimmed == {"HEADLINE": [18, 15], "LONG_HEADLINE": [8, 5]}
+    assert cap_assets(kept)[1] == {}                      # already within limits -> nothing trimmed
