@@ -39,6 +39,28 @@ _ALLOWED_CFG_KEYS = {
 }
 
 
+def _err_detail(e) -> str:
+    """Message plus Google's error code and the operation/field it refers to, e.g.
+    'The request would cause a limit ... [resource_count_limit_exceeded_error=ACCOUNT_LIMIT @ mutate_operations[3].asset_group_signal_operation]'."""
+    code = path = ""
+    try:
+        which = e.error_code._pb.WhichOneof("error_code")
+        val = getattr(e.error_code, which)
+        code = f"{which}={getattr(val, 'name', val)}"
+    except Exception:
+        pass
+    try:
+        parts = []
+        for p in e.location.field_path_elements:
+            idx = f"[{p.index}]" if p._pb.HasField("index") else ""
+            parts.append(f"{p.field_name}{idx}")
+        path = ".".join(parts)
+    except Exception:
+        pass
+    extra = " @ ".join(x for x in (code, path) if x)
+    return f"{e.message} [{extra}]" if extra else e.message
+
+
 def _digits(value, what: str) -> str:
     s = str(value or "").replace("-", "").strip()
     if not s.isdigit():
@@ -118,7 +140,7 @@ class RealBackend:
             return TEST_ONLY_MSG + hit
         if _is_permission_denied(ex):
             return PERM_MSG
-        msgs = [e.message for e in ex.failure.errors][:3]
+        msgs = [_err_detail(e) for e in ex.failure.errors][:3]
         return "Google Ads API error: " + "; ".join(msgs) if msgs else "Google Ads API error"
 
     # ------------------------------------------------------------- accounts
@@ -347,7 +369,7 @@ class RealBackend:
                         pass
                     banned.append({"theme": e.trigger.string_value, "policy": policy})
                 else:
-                    other.append(e.message)
+                    other.append(_err_detail(e))
             if not banned and _is_permission_denied(ex):
                 raise AdsError(PERM_MSG) from None
             if banned and not other:

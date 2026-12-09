@@ -459,3 +459,21 @@ def test_test_only_project_error_is_explained():
              error_code=NS())
     msg = RealBackend._summarize(NS(failure=NS(errors=[err])))
     assert msg.startswith(TEST_ONLY_MSG) and "API Center" in msg
+
+
+def test_error_detail_includes_code_and_operation():
+    from types import SimpleNamespace as NS
+    from app.ads.real import _err_detail
+
+    class PB:
+        def __init__(self, has): self.has = has
+        def HasField(self, f): return self.has
+
+    class ErrPB:
+        def WhichOneof(self, n): return "resource_count_limit_exceeded_error"
+
+    code = NS(_pb=ErrPB(), resource_count_limit_exceeded_error=NS(name="ACCOUNT_LIMIT"))
+    el = [NS(field_name="mutate_operations", index=3, _pb=PB(True)), NS(field_name="asset_group_operation", index=0, _pb=PB(False))]
+    e = NS(message="limit exceeded", error_code=code, location=NS(field_path_elements=el))
+    assert _err_detail(e) == "limit exceeded [resource_count_limit_exceeded_error=ACCOUNT_LIMIT @ mutate_operations[3].asset_group_operation]"
+    assert _err_detail(NS(message="plain")) == "plain"          # missing attributes never break the message
